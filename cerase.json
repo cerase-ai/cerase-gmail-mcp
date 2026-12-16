@@ -9,6 +9,7 @@
   "install": {
     "command": "node /opt/cerase-gmail-mcp/dist/index.js"
   },
+  "hosts": ["gmail.googleapis.com", "oauth2.googleapis.com"],
   "auth": {
     "kind": "oauth2",
     "provider": "google",
