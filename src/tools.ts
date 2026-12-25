@@ -403,6 +403,31 @@ async function getOwnAddresses(gmail: gmail_v1.Gmail): Promise<string[]> {
     return [profile.data.emailAddress || '', ...(await aliases)].filter(Boolean);
 }
 
+// The mailbox address a draft link opens in, or undefined when the profile cannot be read.
+async function getProfileAddress(gmail: gmail_v1.Gmail): Promise<string | undefined> {
+    try {
+        const profile = await gmail.users.getProfile({ userId: 'me' });
+        return profile.data.emailAddress || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function draftLink(messageId: string, address?: string): string {
+    // The `@` stays as it is: the privacy filter recognises an address in a link by it.
+    const mailbox = address ? `?authuser=${encodeURIComponent(address).replace('%40', '@')}` : '';
+    return `https://mail.google.com/mail/${mailbox}#drafts?compose=${messageId}`;
+}
+
+// The first line a draft answer always had, then the link to the draft when Gmail gave its message id.
+async function draftAnswerLines(gmail: gmail_v1.Gmail, firstLine: string, messageId?: string | null): Promise<string[]> {
+    const lines = [firstLine];
+    if (messageId) {
+        lines.push(`Link: ${draftLink(messageId, await getProfileAddress(gmail))}`);
+    }
+    return lines;
+}
+
 // Tool call handler, as the server answers CallTool; `gmail` is the Gmail API client
 export async function handleTool(gmail: gmail_v1.Gmail, name: string, args: any, retry: QuotaRetryOptions = {}) {
     // The one place every request of every tool passes through, directly or via the helpers.
@@ -457,11 +482,16 @@ export async function handleTool(gmail: gmail_v1.Gmail, name: string, args: any,
                             message: messageRequest,
                         },
                     });
+                    const lines = await draftAnswerLines(
+                        gmail,
+                        `Email draft created successfully with ID: ${response.data.id}`,
+                        response.data.message?.id
+                    );
                     return {
                         content: [
                             {
                                 type: "text",
-                                text: `Email draft created successfully with ID: ${response.data.id}`,
+                                text: lines.join('\n'),
                             },
                         ],
                     };
@@ -510,11 +540,16 @@ export async function handleTool(gmail: gmail_v1.Gmail, name: string, args: any,
                             message: messageRequest,
                     },
                     });
+                    const lines = await draftAnswerLines(
+                        gmail,
+                        `Email draft created successfully with ID: ${response.data.id}`,
+                        response.data.message?.id
+                    );
                     return {
                         content: [
                             {
                                 type: "text",
-                                text: `Email draft created successfully with ID: ${response.data.id}`,
+                                text: lines.join('\n'),
                             },
                         ],
                     };
@@ -946,15 +981,18 @@ export async function handleTool(gmail: gmail_v1.Gmail, name: string, args: any,
                     },
                 });
                 const updatedThreadId = response.data.message?.threadId || threadId;
+                const lines = await draftAnswerLines(
+                    gmail,
+                    `Email draft updated successfully with ID: ${response.data.id ?? draftId}`,
+                    response.data.message?.id
+                );
+                if (updatedThreadId) lines.push(`Thread ID: ${updatedThreadId}`);
 
                 return {
                     content: [
                         {
                             type: "text",
-                            text: [
-                                `Email draft updated successfully with ID: ${response.data.id ?? draftId}`,
-                                ...(updatedThreadId ? [`Thread ID: ${updatedThreadId}`] : []),
-                            ].join('\n'),
+                            text: lines.join('\n'),
                         },
                     ],
                 };

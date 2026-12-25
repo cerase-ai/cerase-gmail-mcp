@@ -82,7 +82,7 @@ export function fakeClock() {
 // 'drafts.get', 'drafts.delete', 'drafts.update', ...). An array makes that method throw one error per call
 // until spent then answer; a single error makes it throw on every call. Refused calls are
 // still recorded.
-export function fakeGmail({ messages = [], drafts = [], attachments = {}, profile = 'owner@example.com', sendAs = [], sendAsError = null, sentId = 'sent-1', refusals = {} } = {}) {
+export function fakeGmail({ messages = [], drafts = [], attachments = {}, profile = 'owner@example.com', profileError = null, sendAs = [], sendAsError = null, sentId = 'sent-1', draftCreateMessageId = 'm-draft-1', draftUpdateMessageId = 'm-updated', refusals = {} } = {}) {
     const byId = Object.fromEntries(messages.map(m => [m.id, m]));
     const draftsById = Object.fromEntries(drafts.map(d => [d.id, d]));
     const queues = Object.fromEntries(
@@ -102,6 +102,7 @@ export function fakeGmail({ messages = [], drafts = [], attachments = {}, profil
         users: {
             getProfile: async () => {
                 calls.getProfile++;
+                if (profileError) throw profileError;
                 return { data: { emailAddress: profile } };
             },
             settings: {
@@ -158,7 +159,7 @@ export function fakeGmail({ messages = [], drafts = [], attachments = {}, profil
             drafts: {
                 create: async (params) => {
                     calls.drafts.push(params);
-                    return { data: { id: 'draft-1' } };
+                    return { data: { id: 'draft-1', ...(draftCreateMessageId ? { message: { id: draftCreateMessageId } } : {}) } };
                 },
                 list: async (params) => {
                     calls.draftLists.push(params);
@@ -186,7 +187,7 @@ export function fakeGmail({ messages = [], drafts = [], attachments = {}, profil
                     refuseOrNot('drafts.update');
                     const found = draftsById[params.id];
                     if (!found) throw googleError({ status: 404, reason: 'notFound', message: 'Requested entity was not found.' });
-                    return { data: { id: params.id, message: { id: 'm-updated', threadId: params.requestBody.message.threadId } } };
+                    return { data: { id: params.id, message: { ...(draftUpdateMessageId ? { id: draftUpdateMessageId } : {}), threadId: params.requestBody.message.threadId } } };
                 },
             },
         },

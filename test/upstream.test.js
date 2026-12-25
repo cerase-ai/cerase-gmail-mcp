@@ -66,7 +66,7 @@ test('send_email without inReplyTo carries no threading headers', async () => {
 test('draft_email creates a draft and answers its id', async () => {
     const { gmail, calls } = fakeGmail();
     const result = await handleTool(gmail, 'draft_email', { to: ['anna@example.com'], subject: 'Budget', body: 'Hello' });
-    assert.equal(text(result), 'Email draft created successfully with ID: draft-1');
+    assert.equal(text(result), 'Email draft created successfully with ID: draft-1\nLink: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-draft-1');
     assert.equal(calls.drafts.length, 1);
     assert.match(decodeRaw(calls.drafts[0].requestBody.message.raw), /^From: me\r\nTo: anna@example\.com\r\nSubject: Budget\r\n/);
     assert.equal(calls.send.length, 0);

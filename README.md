@@ -103,6 +103,14 @@ names the messages that failed.
 **6. `search_emails` reports each result's labels.** Every result block ends with the same
 `Labels:` line, read from the same metadata request, so no request is added per result.
 
+**7. A draft's answer carries the link that opens it.** `draft_email` and `update_draft` keep
+their first line as it was and add a `Link:` line after it:
+`Link: https://mail.google.com/mail/?authuser=<mailbox>#drafts?compose=<message id>`, where the
+mailbox is the profile address, URL-encoded except for its `@`, and the id is the draft's message id rather than the
+draft id. When the profile cannot be read the draft is still reported as created and the link is
+`https://mail.google.com/mail/#drafts?compose=<message id>`. When the answer carries no message id
+there is no `Link:` line.
+
 The reply-all logic is in `src/reply.ts`; the quota retry is in `src/quota-retry.ts`; the tool list
 and the tool handler are in `src/tools.ts`; `src/index.ts` authenticates and serves them over stdio.
 

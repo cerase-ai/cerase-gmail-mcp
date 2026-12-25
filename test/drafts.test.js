@@ -3,7 +3,10 @@
 // server for the calls that would really go out.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { gmail as gmailClient } from '@googleapis/gmail';
 import { OAuth2Client } from 'google-auth-library';
 import { listTools, handleTool } from '../dist/tools.js';
@@ -155,6 +158,81 @@ test('get_draft answers a Gmail error', async () => {
     assert.equal(text(await handleTool(gmail, 'get_draft', { draftId: 'nope' })), 'Error: Requested entity was not found.');
 });
 
+test('draft_email answers the link that opens the new draft in its mailbox', async () => {
+    const { gmail, calls } = fakeGmail();
+    const result = await handleTool(gmail, 'draft_email', {
+        to: ['anna@example.com'],
+        subject: 'Budget',
+        body: 'Hello',
+    });
+    assert.equal(text(result), [
+        'Email draft created successfully with ID: draft-1',
+        'Link: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-draft-1',
+    ].join('\n'));
+    assert.equal(calls.getProfile, 1);
+});
+
+test('draft_email with an attachment answers the link too', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmail-mcp-draft-'));
+    const file = path.join(dir, 'budget.txt');
+    fs.writeFileSync(file, 'figures');
+    try {
+        const { gmail, calls } = fakeGmail();
+        const result = await handleTool(gmail, 'draft_email', {
+            to: ['anna@example.com'],
+            subject: 'Budget',
+            body: 'Hello',
+            attachments: [file],
+        });
+        assert.equal(text(result), [
+            'Email draft created successfully with ID: draft-1',
+            'Link: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-draft-1',
+        ].join('\n'));
+        assert.equal(calls.drafts.length, 1);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('draft_email URL-encodes the mailbox address in the link', async () => {
+    const { gmail } = fakeGmail({ profile: 'anna+test@example.com' });
+    const result = await handleTool(gmail, 'draft_email', {
+        to: ['anna@example.com'],
+        subject: 'Budget',
+        body: 'Hello',
+    });
+    assert.equal(text(result), [
+        'Email draft created successfully with ID: draft-1',
+        'Link: https://mail.google.com/mail/?authuser=anna%2Btest@example.com#drafts?compose=m-draft-1',
+    ].join('\n'));
+});
+
+test('draft_email still answers the created draft without authuser when the profile cannot be read', async () => {
+    const { gmail, calls } = fakeGmail({ profileError: new Error('Insufficient Permission') });
+    const result = await handleTool(gmail, 'draft_email', {
+        to: ['anna@example.com'],
+        subject: 'Budget',
+        body: 'Hello',
+    });
+    assert.notEqual(result.isError, true);
+    assert.equal(text(result), [
+        'Email draft created successfully with ID: draft-1',
+        'Link: https://mail.google.com/mail/#drafts?compose=m-draft-1',
+    ].join('\n'));
+    assert.equal(calls.drafts.length, 1);
+});
+
+test('draft_email answers no link when Gmail gives no message id', async () => {
+    const { gmail, calls } = fakeGmail({ draftCreateMessageId: null });
+    const result = await handleTool(gmail, 'draft_email', {
+        to: ['anna@example.com'],
+        subject: 'Budget',
+        body: 'Hello',
+    });
+    assert.equal(text(result), 'Email draft created successfully with ID: draft-1');
+    assert.equal(calls.getProfile, 0);
+});
+
 test('update_draft calls drafts.update with the trimmed draft id and the new message', async () => {
     const { gmail, calls } = fakeGmail({ drafts: [DRAFT_ONE] });
     const result = await handleTool(gmail, 'update_draft', {
@@ -163,7 +241,7 @@ test('update_draft calls drafts.update with the trimmed draft id and the new mes
         subject: 'New budget',
         body: 'Here it is.',
     });
-    assert.equal(text(result), 'Email draft updated successfully with ID: r-1\nThread ID: t-1');
+    assert.equal(text(result), 'Email draft updated successfully with ID: r-1\nLink: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-updated\nThread ID: t-1');
     assert.equal(calls.draftUpdates.length, 1);
     const call = calls.draftUpdates[0];
     assert.equal(call.userId, 'me');
@@ -183,7 +261,7 @@ test('update_draft keeps a reply draft in its conversation', async () => {
         subject: 'Re: Budget',
         body: 'New reply.',
     });
-    assert.equal(text(result), 'Email draft updated successfully with ID: r-7\nThread ID: t-7');
+    assert.equal(text(result), 'Email draft updated successfully with ID: r-7\nLink: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-updated\nThread ID: t-7');
     assert.equal(calls.draftGets.length, 1);
     assert.equal(calls.draftGets[0].format, 'metadata');
     assert.equal(calls.draftUpdates[0].requestBody.message.threadId, 't-7');
@@ -258,7 +336,7 @@ test('update_draft retries a per-minute quota refusal', async () => {
         { draftId: 'r-1', to: ['anna@example.com'], subject: 'Budget', body: 'New body' },
         { sleep: clock.sleep, now: clock.now, random: clock.random }
     );
-    assert.equal(text(result), 'Email draft updated successfully with ID: r-1\nThread ID: t-1');
+    assert.equal(text(result), 'Email draft updated successfully with ID: r-1\nLink: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-updated\nThread ID: t-1');
     assert.equal(calls.draftUpdates.length, 2);
     assert.equal(clock.slept.length, 1);
 });
@@ -352,6 +430,8 @@ const handler = (req, res) => {
     if (req.method === 'DELETE' && url.pathname.endsWith('/users/me/drafts/r-9')) {
         res.writeHead(204);
         res.end();
+    } else if (req.method === 'GET' && url.pathname.endsWith('/users/me/profile')) {
+        sendJson(res, 200, { emailAddress: 'owner@example.com' });
     } else if (req.method === 'GET' && url.pathname.endsWith('/users/me/drafts/r-9')) {
         sendJson(res, 200, { id: 'r-9', message: { id: 'm-9', threadId: 't-9', payload: { headers: REAL_HEADERS } } });
     } else if (req.method === 'GET' && url.pathname.endsWith('/users/me/drafts')) {
@@ -426,7 +506,7 @@ test('update_draft sends one metadata GET and one PUT with the new raw message',
         subject: 'Budget',
         body: 'New body',
     });
-    assert.equal(text(result), 'Email draft updated successfully with ID: r-9\nThread ID: t-9');
+    assert.equal(text(result), 'Email draft updated successfully with ID: r-9\nLink: https://mail.google.com/mail/?authuser=owner@example.com#drafts?compose=m-10\nThread ID: t-9');
 
     const fetched = requests.find(r => r.method === 'GET' && r.path.endsWith('/gmail/v1/users/me/drafts/r-9'));
     assert.ok(fetched, JSON.stringify(requests));
